@@ -54,6 +54,12 @@ def _signature_difference(expected: list[tuple[str, str]], observed: list[tuple[
     return "no difference"
 
 
+# Linux records inode timestamps from the coarse realtime clock, so a file written
+# after a timestamp captured with time.time_ns() can carry an mtime up to one clock
+# tick earlier. Treat anything written within this tolerance as fresh.
+CLOCK_SKEW_NS = 50_000_000
+
+
 def _raise_fresh_pdf_errors(temp: Path, started: int) -> None:
     for log in temp.rglob("*.log"):
         if log.stat().st_mtime_ns < started:
@@ -179,7 +185,7 @@ class LyXService:
         output = self.layout.exports / f"{uuid.uuid4().hex}{SUFFIX[format]}"
         if format == "pdf2":
             await self.client.call("buffer-reset-export")
-        started = time.time_ns()
+        started = time.time_ns() - CLOCK_SKEW_NS
         deadline = time.monotonic() + self.config.export_timeout_sec
         await self.client.call("buffer-export", f"{format} {output}", timeout=self.config.export_timeout_sec)
         last_size = -1

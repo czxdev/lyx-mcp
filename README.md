@@ -105,7 +105,7 @@ On a normal shutdown, the server asks LyX to quit, sends SIGTERM to its **own** 
 
 Two instances can edit different files concurrently. If a desktop instance edits the **same file**, its unsaved, un-autosaved changes cannot be detected by this server; save and close that desktop buffer first. The server rejects a newer `#file.lyx#` autosave, a known disk SHA change, and external edits during a transaction.
 
-The built-in profile is verified for local LyX 2.4.x. For another version, configure an independent `profile_seed_dir` and rerun real LyX integration tests. Systems that require Xvfb need an implemented and verified launcher for that backend.
+The built-in profile is verified for local LyX 2.4.x. For another version, configure an independent `profile_seed_dir` (a userdir template produced by running that LyX version once with `-userdir` so it configures the directory, then removing its `run`, cache, and lock files) and rerun real LyX integration tests. The seed can also be supplied with the `LYX_MCP_PROFILE_SEED_DIR` environment variable, for the test suite and for hosts where the config file cannot name it; a `profile_seed_dir` set in `config.toml` takes priority. Systems that require Xvfb need an implemented and verified launcher for that backend.
 
 ## Tests
 

@@ -13,12 +13,17 @@ class CheckerProfile:
     timeout_sec: float = 120
 
 
+def _seed_dir_from_environment() -> Path | None:
+    value = os.environ.get("LYX_MCP_PROFILE_SEED_DIR", "").strip()
+    return Path(value).expanduser().resolve() if value else None
+
+
 @dataclass(frozen=True, slots=True)
 class Config:
     lyx_binary: str = "lyx"
     allowed_roots: tuple[Path, ...] = field(default_factory=lambda: (Path.cwd().resolve(),))
     runtime_root: Path = field(default_factory=lambda: Path(tempfile.gettempdir()))
-    profile_seed_dir: Path | None = None
+    profile_seed_dir: Path | None = field(default_factory=_seed_dir_from_environment)
     startup_timeout_sec: float = 45
     command_timeout_sec: float = 30
     export_timeout_sec: float = 180
@@ -36,7 +41,7 @@ def load_config() -> Config:
     roots = tuple(Path(p).expanduser().resolve() for p in security.get("allowed_roots", [os.getcwd()]))
     if not roots:
         raise ValueError("security.allowed_roots must not be empty")
-    seed = lyx.get("profile_seed_dir")
+    seed = lyx.get("profile_seed_dir") or _seed_dir_from_environment()
     return Config(
         lyx_binary=lyx.get("binary", "lyx"),
         allowed_roots=roots,

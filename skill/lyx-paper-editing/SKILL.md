@@ -5,12 +5,11 @@ description: Edit LyX papers through the isolated LyX MCP server with tracked ch
 
 # Editing LyX papers
 
-Use the `lyx-mcp-server` MCP tools for `.lyx` edits. Make both prose and structural changes through MCP. Do not run the old `check_lyx_changes.py`, splice `\change_*` markers into the source, or rewrite the paper with a separate script. The server starts its own LyX process and does not connect to a desktop instance.
+Use the `lyx-mcp-server` MCP tools for `.lyx` edits. Make both prose and structural changes through MCP; do not splice `\change_*` markers into the source or rewrite the paper with a separate script. The server starts its own LyX process and does not connect to a desktop instance.
 
 ## Efficient revision workflow
 
 Use the four MCP tools: `lyx_read`, `lyx_apply_edits`, `lyx_compare`, and `lyx_job`.
-The Python service's older convenience methods are no longer exposed as separate MCP tools.
 
 1. Read state, outline, and the needed passages together with `lyx_read`. Use `selector={"section":"Exact heading"}`, `selector={"node_ids":[...]}`, a `from_node`/`to_before_node` range, or `search`. Request `representations=["text","nodes"]` and add `"source"` when source details matter. Reads parse the saved file without opening LyX. `max_chars`, selector `offset`/`limit`, and `content_offset`/`content_limit` bound the response. Follow `truncated`, `next_offset`, and `next_node_id`; an oversized paragraph can be requested as text only with a smaller content limit. Text contains inset tokens such as `{{formula_VERSION_NUMBER}}`; node metadata identifies formulas, citations, notes, references, and nested paragraphs. A note's text is inspected explicitly through its paragraph IDs, which avoids matching hidden notes by accident.
 2. Keep the returned `state.sha256`. Every write requires that exact `expected_sha256`; node IDs belong to that version. Resolve all operations against the same baseline. Give each a unique `id`, and use a paragraph `node_id` whenever possible. Context and an explicit one-based `occurrence` disambiguate repeated text. Preflight reports all invalid operations before modifying anything. After a successful batch, obtain fresh IDs before another write.
@@ -41,7 +40,7 @@ Choose the smallest continuous span that expresses what changed to a reader. Do 
 - **One continuous phrase:** Replace adjacent words that form one changed idea in a single edit. A short unchanged connector may belong inside the span when that makes the marked PDF readable. Avoid a separate revision for every word.
 - **A sentence rewrite:** If the argument, structure, or most words change, replace the sentence once. Do not pair old and new words by position. Conversely, one changed word does not justify marking an otherwise unchanged sentence.
 - **Separated changes:** Split edits across substantial unchanged text, different sentences, paragraphs, or inset boundaries. When a change spans formulas or citations, retain their typed inset tokens and IDs.
-- **Read the marked result:** Inspect LaTeX or the PDF with `\output_changes true`. If a sentence rewrite appears as many adjacent `\lyxdeleted{...}\lyxadded{...}` fragments, combine the revision. If a small correction marks a long sentence, narrow it. Use a `normalize_revisions` operation for existing fragmented revisions, never the old checking script.
+- **Read the marked result:** Inspect LaTeX or the PDF with `\output_changes true`. If a sentence rewrite appears as many adjacent `\lyxdeleted{...}\lyxadded{...}` fragments, combine the revision. If a small correction marks a long sentence, narrow it. Use a `normalize_revisions` operation for existing fragmented revisions.
 
 In ordinary LyX prose and captions, write numeric ranges with one ASCII hyphen, such as `3-7`. Reserve TeX dash syntax such as `3--7` for raw LaTeX/ERT where appropriate. Treat a range correction as one contiguous revision.
 

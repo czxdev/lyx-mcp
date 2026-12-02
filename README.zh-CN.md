@@ -7,7 +7,7 @@ LyX MCP Server 让 AI 助手编辑 LyX 论文，保留修订记录，并支持�
 ## 前置条件
 
 - **Linux**，需提供 `/proc` 和 `prctl(PR_SET_PDEATHSIG)`。进程清理与集成测试依赖 Linux 功能。安装的 LyX/Qt 必须提供 offscreen 平台插件；当前 server 仅支持该后端。
-- **本机安装 LyX 2.4.x**。将 `[lyx].binary` 设置为可执行文件的绝对路径。其他 LyX 版本需要独立的 `profile_seed_dir`，并单独完成集成测试。
+- **本机安装 LyX 2.4.x 或 2.5.x**。将 `[lyx].binary` 设置为可执行文件的绝对路径。其他 LyX 版本需要独立的 `profile_seed_dir`，并单独完成集成测试。
 - **Python 3.11 或更新版本**，以及用于安装 MCP server 和依赖的 `venv` 与 `pip`。
 - **可用的 LaTeX 工具链**，用于 `pdf2` 导出，包括 `pdflatex`、论文使用的 `bibtex` 等文献工具，以及论文所需的 TeX 宏包。显示修订需要 `xcolor.sty` 和 `ulem.sty`。使用 SVG 图像的文档可能还需要 Inkscape 等 SVG 转换器。
 - **可写路径：** `[lyx].runtime_root` 必须可写，且允许创建 FIFO 和启动子进程。每篇论文及持久导出目标必须位于配置的 `[security].allowed_roots` 目录内。运行 server 的用户需要文献库和图像资源的读取权限，以及论文目录的写入权限。还应确保 `PWD` 环境变量指向存在且可写的路径。
@@ -87,7 +87,7 @@ MCP 接口已合并为四个工具：
 
 两个实例可以同时编辑不同文件。如果桌面实例编辑**同一文件**，其中尚未保存、尚未 autosave 的改动无法被此 server 检测；应先保存并关闭该桌面缓冲区。server 会拒绝更新的 `#file.lyx#` autosave、已知磁盘 SHA 变化以及事务内的外部改动。
 
-默认 profile 仅为本机 LyX 2.4.x 验证。其他版本需显式设置独立的 `profile_seed_dir`，并重新运行真实 LyX 集成测试。当前版本只实现 offscreen backend；若系统需要 Xvfb，应先补上并验证该启动路径。
+默认 profile 为本机 LyX 2.4.x 与 2.5.x 验证。其他版本需显式设置独立的 `profile_seed_dir`，并重新运行真实 LyX 集成测试。当前版本只实现 offscreen backend；若系统需要 Xvfb，应先补上并验证该启动路径。
 
 ## 测试
 

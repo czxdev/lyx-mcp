@@ -7,7 +7,7 @@ LyX MCP Server lets AI assistants edit LyX papers with tracked changes, includin
 ## Prerequisites
 
 - **Linux** with `/proc` and `prctl(PR_SET_PDEATHSIG)`. Process cleanup and the integration tests use Linux facilities. The installed LyX/Qt build must provide the offscreen platform plugin; this server currently supports only that backend.
-- **LyX 2.4.x** installed locally. Set `[lyx].binary` to the absolute executable path. Another LyX version needs a dedicated `profile_seed_dir` and its own integration testing.
+- **LyX 2.4.x or 2.5.x** installed locally. Set `[lyx].binary` to the absolute executable path. Another LyX version needs a dedicated `profile_seed_dir` and its own integration testing.
 - **Python 3.11 or newer**, `venv`, and `pip` to install the MCP server and dependencies.
 - **A working LaTeX toolchain** for `pdf2` export, including `pdflatex`, a bibliography tool such as `bibtex` for documents that use it, and the TeX packages required by the paper. Visible revisions require `xcolor.sty` and `ulem.sty`. Documents with SVG images may also need an SVG converter such as Inkscape.
 - **Writable paths:** `[lyx].runtime_root` must be writable and permit FIFOs and subprocesses. Each paper and any persistent export destination must be inside a configured `[security].allowed_roots` directory. The server user needs read access to bibliography and image assets and write access to the paper directory. Also, be sure the path in the PWD environment variable exists and is currently set to a writable path.
@@ -105,7 +105,7 @@ On a normal shutdown, the server asks LyX to quit, sends SIGTERM to its **own** 
 
 Two instances can edit different files concurrently. If a desktop instance edits the **same file**, its unsaved, un-autosaved changes cannot be detected by this server; save and close that desktop buffer first. The server rejects a newer `#file.lyx#` autosave, a known disk SHA change, and external edits during a transaction.
 
-The built-in profile is verified for local LyX 2.4.x. For another version, configure an independent `profile_seed_dir` (a userdir template produced by running that LyX version once with `-userdir` so it configures the directory, then removing its `run`, cache, and lock files) and rerun real LyX integration tests. The seed can also be supplied with the `LYX_MCP_PROFILE_SEED_DIR` environment variable, for the test suite and for hosts where the config file cannot name it; a `profile_seed_dir` set in `config.toml` takes priority. Systems that require Xvfb need an implemented and verified launcher for that backend.
+The built-in profile is verified for local LyX 2.4.x and 2.5.x. For another version, configure an independent `profile_seed_dir` (a userdir template produced by running that LyX version once with `-userdir` so it configures the directory, then removing its `run`, cache, and lock files) and rerun real LyX integration tests. The seed can also be supplied with the `LYX_MCP_PROFILE_SEED_DIR` environment variable, for the test suite and for hosts where the config file cannot name it; a `profile_seed_dir` set in `config.toml` takes priority. Systems that require Xvfb need an implemented and verified launcher for that backend.
 
 ## Tests
 

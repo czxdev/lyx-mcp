@@ -146,10 +146,11 @@ class Runtime:
         result = subprocess.run(
             [self.config.lyx_binary, "-version"], capture_output=True, text=True, check=True, timeout=10
         )
-        if not re.search(r"LyX 2\.4\.", result.stdout):
+        if not re.search(r"LyX 2\.[45]\.", result.stdout):
             raise LyXMCPError(
                 "UNSUPPORTED_LYX_VERSION",
-                "The built-in profile is verified for LyX 2.4.x; configure profile_seed_dir for another version",
+                "The built-in profile is verified for LyX 2.4.x and 2.5.x; "
+                "configure profile_seed_dir for another version",
             )
 
     def _prepare_userdir(self, layout: Layout) -> None:

@@ -7,10 +7,10 @@ LyX MCP Server lets AI assistants edit LyX papers with tracked changes, includin
 ## Prerequisites
 
 - **Linux** with `/proc` and `prctl(PR_SET_PDEATHSIG)`. Process cleanup and the integration tests use Linux facilities. The installed LyX/Qt build must provide the offscreen platform plugin; this server currently supports only that backend.
-- **LyX 2.4.x or 2.5.x** installed locally. Set `[lyx].binary` to the absolute executable path. Another LyX version needs a dedicated `profile_seed_dir` and its own integration testing.
+- **LyX 2.4.x or 2.5.x** installed locally. Set `[lyx].binary` to the absolute executable path.
 - **Python 3.11 or newer**, `venv`, and `pip` to install the MCP server and dependencies.
 - **A working LaTeX toolchain** for `pdf2` export, including `pdflatex`, a bibliography tool such as `bibtex` for documents that use it, and the TeX packages required by the paper. Visible revisions require `xcolor.sty` and `ulem.sty`. Documents with SVG images may also need an SVG converter such as Inkscape.
-- **Writable paths:** `[lyx].runtime_root` must be writable and permit FIFOs and subprocesses. Each paper and any persistent export destination must be inside a configured `[security].allowed_roots` directory. The server user needs read access to bibliography and image assets and write access to the paper directory. Also, be sure the path in the PWD environment variable exists and is currently set to a writable path.
+- **Writable paths.** `[lyx].runtime_root` must be writable and permit FIFOs and subprocesses. Each paper and any persistent export destination must be inside a configured `[security].allowed_roots` directory. The server user needs read access to bibliography and image assets and write access to the paper directory.
 
 Check the base installation before configuring an MCP client:
 
@@ -45,6 +45,8 @@ cp -a skill/lyx-paper-editing ~/.codex/skills/
 If you use a custom Codex skills directory, copy the skill there instead. Other MCP clients can use the server without the skill.
 
 Edit `config.toml`: set `binary` to the absolute LyX path, `runtime_root` to a writable directory (the default follows Python’s temporary-directory environment), and `allowed_roots` to the **absolute directories** containing the papers and persistent exports. The placeholder `/absolute/path/to/papers` must be replaced. A paper outside these roots is rejected. `config.toml` is not tracked by Git.
+
+For other LyX versions, `[lyx].profile_seed_dir` supplies a user directory prepared by that version so the server can start with a compatible isolated profile.
 
 Configure your MCP client to start the server over **stdio**. Use the absolute path to this repository's `.venv/bin/lyx-mcp` as `command`, and set `LYX_MCP_CONFIG` to the absolute path of `config.toml` in its environment. The client launches the command when needed; a separate permanently running server is unnecessary. To run it manually, start the command below; it waits for MCP requests on stdin and can be stopped with Ctrl+C:
 
@@ -93,30 +95,17 @@ A successful compile returns `build_id` and PDF/LaTeX/log/auxiliary handles. `ly
 
 The Python service's older methods remain for compatibility; old MCP convenience tool names have been consolidated. Restart the MCP connection and update the bundled [editing skill](skill/lyx-paper-editing/SKILL.md) together. See [interface design and limits](docs/interface.md) for the contract. Scoped native LaTeX exports and automatic reapplication of structural/inset conflicts are not implemented; use scoped source/nodes and explicit operations for those cases. Multi-file master builds have a staging implementation but need project-specific integration checks.
 
-## Process isolation and cleanup
-
-Each server launch claims a slot in the private `0700` pool `<runtime_root>/lyx-mcp-<uid>/`. A persistent `<slot>.lock` file holds an exclusive, nonblocking `flock` for the lifetime of the session. Concurrent instances claim separate slots, and later sessions reuse the first available slot after clearing its previous contents. The lock file stays outside the slot's runtime directory and remains in place during cleanup. LyX inherits the lock descriptor, so the slot remains reserved until both the MCP server and its LyX child release it.
-
-Each slot has a private runtime and userdir, a separate `\serverpipe "$$UserDir/run/lyxserver"`, and a `lyx --no-remote -userdir ...` process with `QT_QPA_PLATFORM=offscreen`. Tools share a single LyXServer client ID and an asynchronous lock. Internal LyX restarts reuse the same slot, reset the profile, pipes, logs, caches, and temporary compilation files, and retain exports and rollback snapshots until the session ends. Normal shutdown removes the runtime contents before releasing the lock. Abrupt shutdown leaves contents for cleanup when that slot is next claimed; slot count follows peak concurrent use rather than total launches.
-
-For `/tmp` backed by tmpfs, `runtime_root` can also point to a writable directory on disk. Random-name `lyx-mcp-*` directories from earlier versions require separate cleanup after their owning instances have stopped.
-
-On a normal shutdown, the server asks LyX to quit, sends SIGTERM to its **own** process group, and sends SIGKILL after a three-second grace period if that group remains. On Linux, the LyX launcher also sets a parent-death signal before executing LyX, so an abruptly killed MCP server does not leave its LyX child running. A previous version only attempted cleanup from the normal shutdown path and could leave an orphan if the MCP process died first. A CPU-heavy LyX process that ignores SIGTERM therefore triggers the SIGKILL fallback; its underlying busy-loop cause cannot be diagnosed without that process's log or stack trace. The server never signals unrelated desktop LyX processes.
-
-Two instances can edit different files concurrently. If a desktop instance edits the **same file**, its unsaved, un-autosaved changes cannot be detected by this server; save and close that desktop buffer first. The server rejects a newer `#file.lyx#` autosave, a known disk SHA change, and external edits during a transaction.
-
-The built-in profile is verified for local LyX 2.4.x and 2.5.x. For another version, configure an independent `profile_seed_dir` (a userdir template produced by running that LyX version once with `-userdir` so it configures the directory, then removing its `run`, cache, and lock files) and rerun real LyX integration tests. The seed can also be supplied with the `LYX_MCP_PROFILE_SEED_DIR` environment variable, for the test suite and for hosts where the config file cannot name it; a `profile_seed_dir` set in `config.toml` takes priority. Systems that require Xvfb need an implemented and verified launcher for that backend.
+See the [design notes](docs/design.md#进程隔离与清理) for process isolation and cleanup.
 
 ## Tests
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m mypy src
 .venv/bin/ruff check src tests
-PYTHONPATH=src .venv/bin/python -m pytest -q
 ```
 
-The default suite starts isolated local LyX processes and uses temporary `.lyx` copies to test revisions, PDF export, text edits, rollback, and process cleanup. The stdio MCP and LyX syntax tests need local IPC access:
+Run the full suite with local LyX and TeX installations. The standalone PDF test also uses `pdftotext` from Poppler.
 
 ```bash
-LYX_MCP_RUN_STDIO_TEST=1 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_stdio.py tests/test_lyx_syntax.py
+LYX_MCP_RUN_STDIO_TEST=1 PYTHONPATH=src .venv/bin/python -m pytest -q
 ```

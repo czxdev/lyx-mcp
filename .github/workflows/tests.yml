@@ -1,0 +1,35 @@
+name: LyX tests
+
+on:
+  push:
+    branches: [main, "test/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: LyX ${{ matrix.lyx }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lyx: "2.4"
+            image: debian:trixie-slim
+          - lyx: "2.5"
+            image: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run the Docker test suite
+        shell: bash
+        env:
+          BASE_IMAGE: ${{ matrix.image }}
+          LYX_VERSION: ${{ matrix.lyx }}
+        run: |
+          git archive HEAD | docker build --build-arg "BASE_IMAGE=$BASE_IMAGE" -f tests/Dockerfile -t lyx-mcp:ci -
+          docker run --rm --init --network none lyx-mcp:ci "$LYX_VERSION"

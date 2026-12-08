@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -116,3 +117,57 @@ def test_replay_regressions_in_one_mcp_transaction(tmp_path: Path) -> None:
             assert (tmp_path / "final.pdf").read_bytes().startswith(b"%PDF-")
 
     asyncio.run(exercise())
+
+
+@pytest.mark.skipif(os.environ.get("LYX_MCP_RUN_STDIO_TEST") != "1", reason="run this test with full local IPC access")
+def test_stdio_compiles_standalone_document(tmp_path: Path) -> None:
+    label = '\\begin_inset CommandInset label\nLatexCommand label\nname "sec:calibration"\n\n\\end_inset'
+    reference = '\\begin_inset CommandInset ref\nLatexCommand ref\nreference "sec:calibration"\n\n\\end_inset'
+    formula = "\\begin_inset Formula $V=Ah$\n\\end_inset"
+    citation = (
+        "\\begin_inset CommandInset citation\nLatexCommand cite\n"
+        'key "field-notes"\nliteral "false"\n\n\\end_inset'
+    )
+    bibliography = (
+        "\\begin_inset CommandInset bibtex\nLatexCommand bibtex\n"
+        'btprint "btPrintCited"\nbibfiles "references"\noptions "plain"\nencoding "default"\n\n\\end_inset'
+    )
+    paragraphs = (
+        ("Title", "Rain Gauge Calibration"),
+        ("Section", f"Calibration\n{label}"),
+        ("Standard", f"A reference gauge matches the reading. The volume is \n{formula}\n."),
+        ("Section", "Cross-check"),
+        ("Standard", f"Section \n{reference}\n follows the procedure in \n{citation}\n."),
+        ("Standard", bibliography),
+    )
+    (tmp_path / "references.bib").write_text(
+        "@manual{field-notes, title={Field Measurement Notes}, author={Sam Green}, year={2024}}\n"
+    )
+    document = tmp_path / "calibration.lyx"
+    header = FIXTURE.read_text().split("\\begin_body", 1)[0]
+    body = "".join(f"\\begin_layout {layout}\n{content}\n\\end_layout\n\n" for layout, content in paragraphs)
+    document.write_text(header + "\\begin_body\n" + body + "\\end_body\n\\end_document\n")
+    pdf = tmp_path / "calibration.pdf"
+
+    async def exercise() -> None:
+        async with Client(server(tmp_path)) as client:
+            result = await client.call_tool(
+                "lyx_read",
+                {
+                    "path": str(document),
+                    "artifact": "pdf",
+                    "output_path": str(pdf),
+                    "wait_sec": 30,
+                },
+            )
+            data = result.structured_content
+            assert data["status"] == "completed", data.get("diagnostic", data)
+            assert data["output_path"] == str(pdf)
+
+    asyncio.run(exercise())
+    rendered = subprocess.run(["pdftotext", str(pdf), "-"], check=True, capture_output=True, text=True, timeout=30)
+    text = " ".join(rendered.stdout.split())
+    assert "Rain Gauge Calibration" in text
+    assert "A reference gauge matches the reading." in text
+    assert "Section 1 follows the procedure" in text
+    assert "Field Measurement Notes" in text

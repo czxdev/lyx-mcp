@@ -1,8 +1,13 @@
+import asyncio
 import os
+import time
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from lyx_mcp.client import LyXClient
+from lyx_mcp.config import Config, load_config
 from lyx_mcp.document import (
     authorize,
     fingerprint,
@@ -16,8 +21,66 @@ from lyx_mcp.edit import EditSpec, plan, validate_source_spans
 from lyx_mcp.errors import ConflictError, LyXMCPError
 from lyx_mcp.protocol import command, parse
 from lyx_mcp.revision import normalize_revision_markup
+from lyx_mcp.service import ExportFormat, LyXService
 
 FIXTURE = Path(__file__).parent / "fixtures" / "simple.lyx"
+
+
+def test_profile_seed_falls_back_to_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    environment_seed = tmp_path / "environment"
+    configured_seed = tmp_path / "configured"
+    monkeypatch.setenv("LYX_MCP_PROFILE_SEED_DIR", str(environment_seed))
+    assert Config().profile_seed_dir == environment_seed
+
+    config_file = tmp_path / "config.toml"
+    monkeypatch.setenv("LYX_MCP_CONFIG", str(config_file))
+    config_file.write_text("[lyx]\n")
+    assert load_config().profile_seed_dir == environment_seed
+    config_file.write_text(f'[lyx]\nprofile_seed_dir = "{configured_seed}"\n')
+    assert load_config().profile_seed_dir == configured_seed
+
+
+@pytest.mark.parametrize("export_format", ("text", "pdf2"))
+def test_export_uses_new_files_and_ignores_old_logs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, export_format: ExportFormat
+) -> None:
+    target = tmp_path / "document.lyx"
+    service = LyXService(Config(export_timeout_sec=2))
+    temp = tmp_path / "compiler"
+    temp.mkdir()
+    service.runtime.layout = Mock(exports=tmp_path, temp=temp)
+    service.runtime.process = Mock()
+    service.runtime.process.poll.return_value = None
+    monkeypatch.setattr(service.runtime, "abort", AsyncMock())
+    client = Mock(spec=LyXClient)
+    service.runtime.client = client
+
+    started = time.time_ns()
+    monkeypatch.setattr(time, "time_ns", lambda: started)
+    stale = temp / "stale.log"
+    stale.write_text("! LaTeX Error: unrelated compilation\n")
+    stale_mtime = started - 20_000_000
+    os.utime(stale, ns=(stale_mtime, stale_mtime))
+    content = b"%PDF-fake\n%%EOF\n" if export_format == "pdf2" else b"Exported text\n"
+
+    async def call(function: str, argument: str = "", timeout: float | None = None) -> str:
+        if function == "server-get-filename":
+            return str(target)
+        if function == "buffer-export":
+            output = Path(argument.split(" ", 1)[1])
+            output.write_bytes(content)
+            export_mtime = started - 5_000_000
+            os.utime(output, ns=(export_mtime, export_mtime))
+            if export_format == "pdf2":
+                generated = temp / "document.pdf"
+                generated.write_bytes(content)
+                log = generated.with_suffix(".log")
+                log.write_text("Output written on document.pdf\n")
+                os.utime(log, ns=(export_mtime, export_mtime))
+        return ""
+
+    client.call.side_effect = call
+    assert asyncio.run(service._export(target, export_format)).read_bytes() == content
 
 
 def test_protocol_framing_and_response() -> None:

@@ -41,12 +41,12 @@ def load_config() -> Config:
     roots = tuple(Path(p).expanduser().resolve() for p in security.get("allowed_roots", [os.getcwd()]))
     if not roots:
         raise ValueError("security.allowed_roots must not be empty")
-    seed = lyx.get("profile_seed_dir") or _seed_dir_from_environment()
+    seed = lyx.get("profile_seed_dir")
     return Config(
         lyx_binary=lyx.get("binary", "lyx"),
         allowed_roots=roots,
         runtime_root=Path(lyx.get("runtime_root", tempfile.gettempdir())).expanduser().resolve(),
-        profile_seed_dir=Path(seed).expanduser().resolve() if seed else None,
+        profile_seed_dir=Path(seed).expanduser().resolve() if seed else _seed_dir_from_environment(),
         startup_timeout_sec=float(lyx.get("startup_timeout_sec", 45)),
         command_timeout_sec=float(lyx.get("command_timeout_sec", 30)),
         export_timeout_sec=float(lyx.get("export_timeout_sec", 180)),

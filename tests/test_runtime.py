@@ -28,6 +28,14 @@ def _live(pid: int) -> bool:
         return False
 
 
+def test_liveness_check_accepts_process_disappearing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def read_stat(path: Path) -> str:
+        raise ProcessLookupError
+
+    monkeypatch.setattr(Path, "read_text", read_stat)
+    assert not _live(1)
+
+
 def test_runtime_reuses_slot_and_keeps_lock_file(tmp_path: Path) -> None:
     roots = []
     lock_inodes = []

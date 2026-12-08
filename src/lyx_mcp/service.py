@@ -54,32 +54,31 @@ def _signature_difference(expected: list[tuple[str, str]], observed: list[tuple[
     return "no difference"
 
 
-# Linux records inode timestamps from the coarse realtime clock, so a file written
-# after a timestamp captured with time.time_ns() can carry an mtime up to one clock
-# tick earlier. Treat anything written within this tolerance as fresh.
-CLOCK_SKEW_NS = 50_000_000
-
-
-def _raise_fresh_pdf_errors(temp: Path, started: int) -> None:
+def _log_versions(temp: Path) -> dict[Path, tuple[int, int, int, int]]:
+    versions = {}
     for log in temp.rglob("*.log"):
-        if log.stat().st_mtime_ns < started:
+        try:
+            details = log.stat()
+        except FileNotFoundError:
             continue
+        versions[log] = (details.st_ino, details.st_size, details.st_mtime_ns, details.st_ctime_ns)
+    return versions
+
+
+def _raise_pdf_errors(logs: list[Path]) -> None:
+    for log in logs:
         content = log.read_text(errors="replace")
         errors = [line for line in content.splitlines() if line.startswith("!")]
         if errors or "Fatal error occurred" in content:
             raise LyXMCPError("PDF_COMPILE_FAILED", "; ".join(errors[:5]) or "fatal TeX error")
 
 
-def _pdf_has_clean_log(output: Path, temp: Path, started: int) -> bool:
+def _pdf_has_clean_log(output: Path, logs: list[Path]) -> bool:
+    output_size = output.stat().st_size
     output_hash = fingerprint(output)
-    for generated in temp.rglob("*.pdf"):
-        details = generated.stat()
-        if details.st_mtime_ns < started or details.st_size != output.stat().st_size:
-            continue
-        if fingerprint(generated) != output_hash:
-            continue
-        log = generated.with_suffix(".log")
-        if not log.exists() or log.stat().st_mtime_ns < started:
+    for log in logs:
+        generated = log.with_suffix(".pdf")
+        if not generated.is_file() or generated.stat().st_size != output_size or fingerprint(generated) != output_hash:
             continue
         content = log.read_text(errors="replace")
         citations = undefined(content, "Citation")
@@ -183,37 +182,42 @@ class LyXService:
         await self._ensure_buffer(path)
         stage(f"export_{format}")
         output = self.layout.exports / f"{uuid.uuid4().hex}{SUFFIX[format]}"
+        previous_logs: dict[Path, tuple[int, int, int, int]] = {}
         if format == "pdf2":
             await self.client.call("buffer-reset-export")
-        started = time.time_ns() - CLOCK_SKEW_NS
+            # LyX can reuse log names across exports.
+            previous_logs = _log_versions(self.layout.temp)
         deadline = time.monotonic() + self.config.export_timeout_sec
         await self.client.call("buffer-export", f"{format} {output}", timeout=self.config.export_timeout_sec)
+        logs: list[Path] = []
         last_size = -1
         steady = 0
         while time.monotonic() < deadline:
             if self.runtime.process is None or self.runtime.process.poll() is not None:
                 raise LyXMCPError("LYX_EXITED", "LyX exited during export")
             if format == "pdf2":
+                logs = [
+                    log for log, version in _log_versions(self.layout.temp).items() if previous_logs.get(log) != version
+                ]
                 try:
-                    _raise_fresh_pdf_errors(self.layout.temp, started)
+                    _raise_pdf_errors(logs)
                 except LyXMCPError:
                     await self.runtime.abort()
                     self._opened.clear()
                     raise
             if output.exists():
                 details = output.stat()
-                if details.st_size > 0 and details.st_mtime_ns >= started:
+                if details.st_size > 0:
                     steady = steady + 1 if details.st_size == last_size else 0
-                    if format == "pdf2":
+                    if steady >= 2:
+                        if format != "pdf2":
+                            return output
                         with output.open("rb") as pdf:
                             starts_pdf = pdf.read(5) == b"%PDF-"
                             pdf.seek(max(0, details.st_size - 128))
                             ends_pdf = pdf.read().rstrip().endswith(b"%%EOF")
-                        complete_pdf = starts_pdf and ends_pdf and _pdf_has_clean_log(output, self.layout.temp, started)
-                    else:
-                        complete_pdf = True
-                    if steady >= 2 and complete_pdf:
-                        return output
+                        if starts_pdf and ends_pdf and _pdf_has_clean_log(output, logs):
+                            return output
                     last_size = details.st_size
             await asyncio.sleep(0.1)
         raise LyXMCPError("EXPORT_TIMEOUT", f"LyX did not produce {format} output; {self.runtime._stderr_tail()}")

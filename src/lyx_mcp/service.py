@@ -54,15 +54,13 @@ def _signature_difference(expected: list[tuple[str, str]], observed: list[tuple[
     return "no difference"
 
 
-def _log_versions(temp: Path) -> dict[Path, tuple[int, int, int, int]]:
-    versions = {}
+def _clear_previous_pdf_logs(temp: Path) -> None:
+    """Remove logs from earlier exports so reused names are always fresh."""
     for log in temp.rglob("*.log"):
         try:
-            details = log.stat()
+            log.unlink()
         except FileNotFoundError:
-            continue
-        versions[log] = (details.st_ino, details.st_size, details.st_mtime_ns, details.st_ctime_ns)
-    return versions
+            pass
 
 
 def _raise_pdf_errors(logs: list[Path]) -> None:
@@ -182,11 +180,9 @@ class LyXService:
         await self._ensure_buffer(path)
         stage(f"export_{format}")
         output = self.layout.exports / f"{uuid.uuid4().hex}{SUFFIX[format]}"
-        previous_logs: dict[Path, tuple[int, int, int, int]] = {}
         if format == "pdf2":
             await self.client.call("buffer-reset-export")
-            # LyX can reuse log names across exports.
-            previous_logs = _log_versions(self.layout.temp)
+            _clear_previous_pdf_logs(self.layout.temp)
         deadline = time.monotonic() + self.config.export_timeout_sec
         await self.client.call("buffer-export", f"{format} {output}", timeout=self.config.export_timeout_sec)
         logs: list[Path] = []
@@ -196,9 +192,7 @@ class LyXService:
             if self.runtime.process is None or self.runtime.process.poll() is not None:
                 raise LyXMCPError("LYX_EXITED", "LyX exited during export")
             if format == "pdf2":
-                logs = [
-                    log for log, version in _log_versions(self.layout.temp).items() if previous_logs.get(log) != version
-                ]
+                logs = list(self.layout.temp.rglob("*.log"))
                 try:
                     _raise_pdf_errors(logs)
                 except LyXMCPError:

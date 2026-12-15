@@ -67,6 +67,36 @@ def test_native_citation_insert_in_isolated_lyx(tmp_path: Path, keys: str) -> No
 
 
 @pytest.mark.skipif(shutil.which("lyx") is None, reason="LyX is not installed")
+def test_consecutive_pdf_exports_reuse_compiler_log(tmp_path: Path) -> None:
+    async def exercise() -> None:
+        document = tmp_path / "consecutive-exports.lyx"
+        shutil.copy2(FIXTURE, document)
+        service = LyXService(
+            Config(runtime_root=tmp_path.parent, allowed_roots=(tmp_path,), export_timeout_sec=40)
+        )
+        await service.start()
+        try:
+            first = await service.export(str(document), "pdf2")
+            first_pdf = Path(first["path"])
+            first_logs = {path.relative_to(service.layout.temp) for path in service.layout.temp.rglob("*.log")}
+            assert first_logs
+            assert first_pdf.read_bytes().startswith(b"%PDF-")
+            assert first_pdf.read_bytes().rstrip().endswith(b"%%EOF")
+
+            second = await service.export(str(document), "pdf2")
+            second_pdf = Path(second["path"])
+            second_logs = {path.relative_to(service.layout.temp) for path in service.layout.temp.rglob("*.log")}
+            assert first_pdf != second_pdf
+            assert first_logs & second_logs
+            assert second_pdf.read_bytes().startswith(b"%PDF-")
+            assert second_pdf.read_bytes().rstrip().endswith(b"%%EOF")
+        finally:
+            await service.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.skipif(shutil.which("lyx") is None, reason="LyX is not installed")
 def test_isolated_lyx_edit_compile_and_rollback(tmp_path: Path) -> None:
     async def exercise() -> None:
         config = Config(

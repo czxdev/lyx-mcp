@@ -40,17 +40,30 @@ def test_profile_seed_falls_back_to_environment(tmp_path: Path, monkeypatch: pyt
     assert load_config().profile_seed_dir == configured_seed
 
 
-@pytest.mark.parametrize("export_format", ("text", "pdf2"))
+@pytest.mark.parametrize(
+    ("export_format", "log_scenario"),
+    (
+        ("text", "none"),
+        ("pdf2", "new"),
+        ("pdf2", "same_size_rewrite"),
+        ("pdf2", "identical_rewrite"),
+        ("pdf2", "stale_success"),
+    ),
+)
 def test_export_uses_new_files_and_ignores_old_logs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, export_format: ExportFormat
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    export_format: ExportFormat,
+    log_scenario: str,
 ) -> None:
     target = tmp_path / "document.lyx"
-    service = LyXService(Config(export_timeout_sec=2))
+    service = LyXService(Config(export_timeout_sec=0.6))
     temp = tmp_path / "compiler"
     temp.mkdir()
-    service.runtime.layout = Mock(exports=tmp_path, temp=temp)
+    service.runtime.layout = Mock(exports=tmp_path, temp=temp, logs=tmp_path)
     service.runtime.process = Mock()
     service.runtime.process.poll.return_value = None
+    monkeypatch.setattr(service.runtime, "_stderr_tail", lambda: "")
     monkeypatch.setattr(service.runtime, "abort", AsyncMock())
     client = Mock(spec=LyXClient)
     service.runtime.client = client
@@ -62,6 +75,25 @@ def test_export_uses_new_files_and_ignores_old_logs(
     stale_mtime = started - 20_000_000
     os.utime(stale, ns=(stale_mtime, stale_mtime))
     content = b"%PDF-fake\n%%EOF\n" if export_format == "pdf2" else b"Exported text\n"
+    success_log = "Output written on document.pdf\n"
+    active_log = temp / "document.log"
+    original_metadata = None
+    if log_scenario in ("same_size_rewrite", "identical_rewrite", "stale_success"):
+        if log_scenario == "same_size_rewrite":
+            old_log = "! stale error".ljust(len(success_log) - 1) + "\n"
+            assert len(old_log) == len(success_log)
+        else:
+            old_log = success_log
+        active_log.write_text(old_log)
+        original_metadata = active_log.stat()
+        real_stat = Path.stat
+
+        def stat_with_coarse_precision(path: Path, *, follow_symlinks: bool = True):
+            if path == active_log:
+                return original_metadata
+            return real_stat(path, follow_symlinks=follow_symlinks)
+
+        monkeypatch.setattr(Path, "stat", stat_with_coarse_precision)
 
     async def call(function: str, argument: str = "", timeout: float | None = None) -> str:
         if function == "server-get-filename":
@@ -74,13 +106,20 @@ def test_export_uses_new_files_and_ignores_old_logs(
             if export_format == "pdf2":
                 generated = temp / "document.pdf"
                 generated.write_bytes(content)
-                log = generated.with_suffix(".log")
-                log.write_text("Output written on document.pdf\n")
-                os.utime(log, ns=(export_mtime, export_mtime))
+                if log_scenario != "stale_success":
+                    active_log.write_text(success_log)
+                    os.utime(active_log, ns=(export_mtime, export_mtime))
+                    if original_metadata is not None:
+                        assert active_log.stat() == original_metadata
         return ""
 
     client.call.side_effect = call
-    assert asyncio.run(service._export(target, export_format)).read_bytes() == content
+    if log_scenario == "stale_success":
+        with pytest.raises(LyXMCPError, match="did not produce pdf2 output") as error:
+            asyncio.run(service._export(target, export_format))
+        assert error.value.code == "EXPORT_TIMEOUT"
+    else:
+        assert asyncio.run(service._export(target, export_format)).read_bytes() == content
 
 
 def test_protocol_framing_and_response() -> None:
